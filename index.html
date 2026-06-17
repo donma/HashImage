@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HashImage - Identicon Generator</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: #f5f5f5;
+    color: #24292f;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    gap: 20px;
+  }
+  h1 { font-size: 1.4rem; font-weight: 600; }
+  .input-group { display: flex; gap: 8px; }
+  input {
+    background: #fff;
+    border: 1px solid #d0d7de;
+    color: #24292f;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    width: 260px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  input:focus { border-color: #0969da; box-shadow: 0 0 0 3px rgba(9,105,218,0.15); }
+  button {
+    background: #f6f8fa;
+    border: 1px solid rgba(27,31,36,0.15);
+    color: #24292f;
+    padding: 5px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover { background: #eaeef2; }
+  select {
+    background: #f6f8fa;
+    border: 1px solid rgba(27,31,36,0.15);
+    color: #24292f;
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: pointer;
+    outline: none;
+  }
+  select:focus { border-color: #0969da; }
+  canvas { border-radius: 6px; }
+  .hash-display {
+    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: #57606a;
+    max-width: 420px;
+    word-break: break-all;
+    text-align: center;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <h1>HashImage</h1>
+  <div class="input-group">
+    <input type="text" id="input" placeholder="Type something..." autocomplete="off" />
+    <button id="randomBtn">Random</button>
+    <select id="mode">
+      <option value="square">Square</option>
+      <option value="triangle">Triangle</option>
+    </select>
+  </div>
+  <canvas id="canvas" width="420" height="420"></canvas>
+  <div class="hash-display" id="hashDisplay"></div>
+
+  <script>
+    const GRID = 5;
+    const HALF = Math.ceil(GRID / 2);
+    const SIZE = 420;
+    const CELL = 70;
+    const MARGIN = CELL / 2;
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const input = document.getElementById('input');
+    const hashDisplay = document.getElementById('hashDisplay');
+    const randomBtn = document.getElementById('randomBtn');
+    const modeSelect = document.getElementById('mode');
+
+    async function sha256(message) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(message));
+      return new Uint8Array(buf);
+    }
+
+    function getBits(hash, start, count) {
+      const r = [];
+      for (let i = 0; i < count; i++) {
+        const byte = Math.floor((start + i) / 8);
+        const bit = 7 - ((start + i) % 8);
+        r.push((hash[byte] >> bit) & 1);
+      }
+      return r;
+    }
+
+    function bitsToInt(bits) {
+      return bits.reduce((a, b) => (a << 1) | b, 0);
+    }
+
+    function mapRange(value, inMin, inMax, outMin, outMax) {
+      return outMin + (value - inMin) * (outMax - outMin) / (inMax - inMin);
+    }
+
+    function drawTriangle(x, y, size, dir, color) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (dir === 0) {
+        ctx.moveTo(x, y + size);
+        ctx.lineTo(x + size, y);
+        ctx.lineTo(x + size, y + size);
+      } else {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + size, y + size);
+        ctx.lineTo(x, y + size);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    async function generate(text) {
+      if (!text) {
+        ctx.clearRect(0, 0, SIZE, SIZE);
+        ctx.fillStyle = '#f0f0f0';
+        ctx.fillRect(0, 0, SIZE, SIZE);
+        hashDisplay.textContent = '';
+        return;
+      }
+
+      const hash = await sha256(text);
+      hashDisplay.textContent = Array.from(hash).map(b => b.toString(16).padStart(2, '0')).join('');
+
+      const hRaw = bitsToInt(getBits(hash, 0, 12));
+      const sRaw = bitsToInt(getBits(hash, 12, 8));
+      const lRaw = bitsToInt(getBits(hash, 20, 8));
+
+      const hue = mapRange(hRaw, 0, 4095, 0, 360);
+      const sat = mapRange(sRaw, 0, 255, 45, 65);
+      const lit = mapRange(lRaw, 0, 255, 55, 75);
+      const fg = `hsl(${hue.toFixed(1)}, ${sat.toFixed(1)}%, ${lit.toFixed(1)}%)`;
+
+      const mode = modeSelect.value;
+      const bitsPerCell = mode === 'triangle' ? 2 : 1;
+      const gridBits = getBits(hash, 40, GRID * HALF * bitsPerCell);
+
+      const grid = Array.from({ length: GRID }, () => Array(GRID).fill(0));
+      for (let row = 0; row < GRID; row++) {
+        for (let col = 0; col < HALF; col++) {
+          const idx = (row * HALF + col) * bitsPerCell;
+          const val = bitsPerCell === 2
+            ? (gridBits[idx] << 1 | gridBits[idx + 1])
+            : gridBits[idx];
+          grid[row][col] = val;
+          grid[row][GRID - 1 - col] = val;
+        }
+      }
+
+      ctx.fillStyle = '#f0f0f0';
+      ctx.fillRect(0, 0, SIZE, SIZE);
+
+      for (let row = 0; row < GRID; row++) {
+        for (let col = 0; col < GRID; col++) {
+          const val = grid[row][col];
+          if (val === 0) continue;
+          const x = MARGIN + col * CELL;
+          const y = MARGIN + row * CELL;
+
+          if (mode === 'square' || val === 1) {
+            ctx.fillStyle = fg;
+            ctx.fillRect(x, y, CELL, CELL);
+          } else if (val === 2) {
+            drawTriangle(x, y, CELL, 0, fg);
+          } else {
+            drawTriangle(x, y, CELL, 1, fg);
+          }
+        }
+      }
+    }
+
+    input.addEventListener('input', () => generate(input.value));
+    modeSelect.addEventListener('change', () => generate(input.value));
+
+    randomBtn.addEventListener('click', () => {
+      const text = Array.from(crypto.getRandomValues(new Uint8Array(8)))
+        .map(b => b.toString(16).padStart(2, '0')).join('');
+      input.value = text;
+      generate(text);
+    });
+
+    ctx.fillStyle = '#f0f0f0';
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  </script>
+</body>
+</html>
